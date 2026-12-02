@@ -89,8 +89,19 @@ function buildSantaAvailability(array $sessionsByEvent, string $updatedAt): arra
             if (!isset($departure)) $departure = ['capacity' => 0, 'available' => 0, 'events' => [], 'valid' => true];
             $capacity = $session['capacity'] ?? null;
             $available = $session['spacesAvailable'] ?? null;
-            if (isset($departure['events'][$eventId]) || !is_int($capacity) || $capacity <= 0 ||
-                !is_int($available) || $available < 0 || $available > $capacity) {
+            $errors = [];
+            if (isset($departure['events'][$eventId])) $errors[] = 'duplicate event session';
+            if (!is_int($capacity) || $capacity <= 0) $errors[] = 'capacity must be a positive integer';
+            if (!is_int($available) || $available < 0) {
+                $errors[] = 'spacesAvailable must be a non-negative integer';
+            } elseif (is_int($capacity) && $available > $capacity) {
+                $errors[] = 'spacesAvailable exceeds capacity';
+            }
+            if ($errors) {
+                $capacityDescription = is_int($capacity) ? (string) $capacity : get_debug_type($capacity);
+                $availableDescription = is_int($available) ? (string) $available : get_debug_type($available);
+                error_log("Santa availability: event $eventId, $date $time: " . implode('; ', $errors) .
+                    " (capacity=$capacityDescription, spacesAvailable=$availableDescription).");
                 $departure['valid'] = false;
             } else {
                 $departure['capacity'] += $capacity;

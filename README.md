@@ -136,7 +136,9 @@ compartments (43043) by date and departure time. The quiet coach only runs on
 some departures. The percentage remaining is the sum of `spacesAvailable`
 divided by the sum of `capacity`, multiplied by 100. A departure with missing
 or invalid data in a returned session is shown as Unavailable; a missing
-departure is shown as N/A.
+departure is shown as N/A. Invalid sessions and duplicate event sessions are
+logged with the event category, departure and reason during a refresh. Inspect
+them with `docker compose logs digitickets`; cached results do not log again.
 
 The thresholds are configured in `digitickets/santa-availability.php`:
 above 20% is Good, above 6% through 20% is Limited, and above zero through 6%
@@ -149,7 +151,8 @@ The API key is never sent to the browser. The demo handles API pagination and
 displays an error if DigiTickets cannot be reached.
 
 Run `php digitickets/santa-availability.test.php` for the availability and
-pagination tests. For local Vite development, recreate the DigiTickets service
+pagination tests, and `php digitickets/santa-availability-logging.test.php` for
+logging tests. For local Vite development, recreate the DigiTickets service
 to apply the port mapping, then start Vite:
 
 ```sh
