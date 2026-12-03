@@ -76,7 +76,7 @@
                     </table>
                     <div class="flex justify-center">
                         <div class="bg-neutral-primary-soft block max-w-sm p-6 border border-default rounded-base shadow-xs hover:bg-neutral-secondary-medium">
-                            <p v-if="id">{{ timetable.Info }}</p>
+                            <p v-if="id" class="whitespace-pre-wrap break-words">{{ timetable.Info }}</p>
                             <p v-else>Information will be available soon.</p>
                         </div>
                     </div>
