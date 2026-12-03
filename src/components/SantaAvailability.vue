@@ -26,6 +26,13 @@
                         </tbody>
                     </table>
                 </div>
+                <a
+                    v-if="props.event === 'blackbun'"
+                    class="booking-button"
+                    href="https://bkrailway.digitickets.co.uk/category/30855"
+                >
+                    <img :src="bookingButton" alt="Book your tickets">
+                </a>
             </div>
         </template>
     </section>
@@ -34,6 +41,7 @@
 <script setup>
     import { onMounted, ref } from 'vue';
     import ky from 'ky';
+    import bookingButton from '../assets/book-btn.svg';
 
     const props = defineProps({
         event: { type: String, default: 'santa' },
@@ -111,6 +119,12 @@
         font-size: 1.25rem;
         font-weight: bold;
     }
+    .booking-button {
+        display: block;
+        width: min(200px, 100%);
+        margin: 0.75rem auto 0;
+    }
+    .booking-button img { display: block; width: 100%; height: auto; }
     .standard-heading { color: #7a263a; }
     .dining-heading { color: #00432f; }
     .availability-table thead {
