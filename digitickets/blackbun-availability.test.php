@@ -30,16 +30,25 @@ $sessions[47425][] = session(47425, '2026-12-30', '10:30:00', 100);
 $sessions[53693][] = session(53693, '2026-12-30', '12:30:00', 100);
 
 $result = buildBlackbunAvailability($sessions, '2026-12-03T00:00:00+00:00');
-check($result['times'] === ['10:30', '12:30', '14:30'], 'Incorrect departure times.');
-check(array_column($result['dates'], 'date') === BLACKBUN_DATES, 'Incorrect running dates.');
-foreach ($result['dates'] as $day) {
-    check($day['levels'] === ['10:30' => 'limited', '12:30' => 'limited', '14:30' => 'limited'],
-        'Incorrect availability or unexpected sessions included.');
+check($result['updatedAt'] === '2026-12-03T00:00:00+00:00', 'Incorrect update timestamp.');
+check($result['standard']['times'] === ['10:30', '12:30', '14:30'], 'Incorrect standard departure times.');
+check($result['dining']['times'] === ['10:30', '12:30', '14:30'], 'Incorrect dining departure times.');
+check(array_column($result['standard']['dates'], 'date') === BLACKBUN_DATES, 'Incorrect standard running dates.');
+check(array_column($result['dining']['dates'], 'date') === BLACKBUN_DATES, 'Incorrect dining running dates.');
+foreach ($result['standard']['dates'] as $day) {
+    check($day['levels'] === ['10:30' => 'sold-out', '12:30' => 'sold-out', '14:30' => 'sold-out'],
+        'Standard tickets must only include category 31384.');
+}
+foreach ($result['dining']['dates'] as $day) {
+    check($day['levels'] === ['10:30' => 'good', '12:30' => 'good', '14:30' => 'good'],
+        'Dining availability must combine the other three categories and exclude unexpected sessions.');
 }
 
 $missing = buildBlackbunAvailability([
     31384 => [session(31384, '2027-01-03', '10:30:00', 0)],
 ], 'now');
-check($missing['dates'][0]['levels'] === ['10:30' => 'sold-out'], 'Missing departures must not be reported as sold out.');
+check($missing['standard']['dates'][0]['levels'] === ['10:30' => 'sold-out'],
+    'Missing standard departures must not be reported as sold out.');
+check($missing['dining']['dates'] === [], 'Missing dining departures must remain absent.');
 
 echo "Black Bun availability tests passed.\n";

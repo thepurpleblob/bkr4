@@ -160,8 +160,9 @@ displays an error if DigiTickets cannot be reached.
 Run `php digitickets/santa-availability.test.php` for the availability and
 pagination tests, and `php digitickets/santa-availability-logging.test.php` for
 logging tests. Run `php digitickets/blackbun-availability.test.php` for Black
-Bun scheduling and availability tests. For local Vite development, recreate the DigiTickets service
-to apply the port mapping, then start Vite:
+Bun scheduling and availability tests, including its separate Standard tickets
+and Dining experience tables. For local Vite development, recreate the DigiTickets
+service to apply the port mapping, then start Vite:
 
 ```sh
 docker compose up -d --force-recreate digitickets

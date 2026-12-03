@@ -3,26 +3,29 @@
         <h2 id="santa-availability-heading" class="text-center text-2xl font-bold mb-2">Seat availability</h2>
         <p v-if="loading" role="status" class="text-center">Loading availability...</p>
         <p v-else-if="error" role="alert" class="text-center">Availability is temporarily unavailable. Please try again later.</p>
-        <p v-else-if="!availability.dates.length" class="text-center">No availability information is currently available.</p>
+        <p v-else-if="!availability.tables.some(table => table.schedule.dates.length)" class="text-center">No availability information is currently available.</p>
         <template v-else>
             <p class="text-center mb-3">Updated {{ formatUpdated(availability.updatedAt) }}</p>
-            <div class="overflow-x-auto">
-                <table class="availability-table">
-                    <thead>
-                        <tr>
-                            <th scope="col">Date</th>
-                            <th v-for="time in availability.times" :key="time" scope="col">{{ time }}</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        <tr v-for="day in availability.dates" :key="day.date">
-                            <th scope="row">{{ formatDate(day.date) }}</th>
-                            <td v-for="time in availability.times" :key="time" :class="day.levels[time] || 'not-applicable'">
-                                {{ labels[day.levels[time]] || 'N/A' }}
-                            </td>
-                        </tr>
-                    </tbody>
-                </table>
+            <div v-for="table in availability.tables" :key="table.title || 'santa'" class="mb-5">
+                <h3 v-if="table.title" :class="['availability-heading', table.headingClass]">{{ table.title }}</h3>
+                <div class="overflow-x-auto">
+                    <table class="availability-table">
+                        <thead>
+                            <tr>
+                                <th scope="col">Date</th>
+                                <th v-for="time in table.schedule.times" :key="time" scope="col">{{ time }}</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr v-for="day in table.schedule.dates" :key="day.date">
+                                <th scope="row">{{ formatDate(day.date) }}</th>
+                                <td v-for="time in table.schedule.times" :key="time" :class="day.levels[time] || 'not-applicable'">
+                                    {{ labels[day.levels[time]] || 'N/A' }}
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
             </div>
         </template>
     </section>
@@ -58,15 +61,30 @@
         }).format(new Date(date));
     }
 
+    function isValidSchedule(schedule) {
+        return schedule && Array.isArray(schedule.dates) && Array.isArray(schedule.times) &&
+            schedule.dates.every(day => day && typeof day.date === 'string' &&
+                day.levels && typeof day.levels === 'object');
+    }
+
     onMounted(async () => {
         try {
             const result = await ky.get(`/api/${props.event}-availability`, { retry: 0 }).json();
-            if (!result || !Array.isArray(result.dates) || !Array.isArray(result.times) ||
-                typeof result.updatedAt !== 'string' || Number.isNaN(Date.parse(result.updatedAt)) ||
-                result.dates.some(day => !day || typeof day.date !== 'string' || !day.levels || typeof day.levels !== 'object')) {
+            if (!result || typeof result.updatedAt !== 'string' || Number.isNaN(Date.parse(result.updatedAt)) ||
+                (props.event === 'blackbun'
+                    ? !isValidSchedule(result.standard) || !isValidSchedule(result.dining)
+                    : !isValidSchedule(result))) {
                 throw new Error('Invalid availability response');
             }
-            availability.value = result;
+            availability.value = {
+                updatedAt: result.updatedAt,
+                tables: props.event === 'blackbun'
+                    ? [
+                        { title: 'Standard tickets', headingClass: 'standard-heading', schedule: result.standard },
+                        { title: 'Dining experience', headingClass: 'dining-heading', schedule: result.dining },
+                    ]
+                    : [{ title: '', headingClass: '', schedule: result }],
+            };
         } catch (cause) {
             console.error(`Unable to load ${props.event} availability:`, cause);
             error.value = true;
@@ -87,6 +105,14 @@
         padding: 0.65rem;
         white-space: nowrap;
     }
+    .availability-heading {
+        margin-bottom: 0.5rem;
+        text-align: center;
+        font-size: 1.25rem;
+        font-weight: bold;
+    }
+    .standard-heading { color: #7a263a; }
+    .dining-heading { color: #00432f; }
     .availability-table thead {
         background: #00432f;
         color: #f0c350;
