@@ -144,6 +144,13 @@ The thresholds are configured in `digitickets/santa-availability.php`:
 above 20% is Good, above 6% through 20% is Limited, and above zero through 6%
 is Very Low. Zero available is Sold Out.
 
+The Black Bun trains page (`/page/blackbuntrains`) uses the same table and
+thresholds with its own `GET /api/blackbun-availability` endpoint and cache.
+It combines categories 47426 (10:30), 47425 (12:30 and 14:30), 53693
+(14:30), and 31384 (all three departures) on 30–31 December 2026 and 2–3
+January 2027. Only sessions matching those dates and category departure times
+are included.
+
 Successful results are cached in the container for 30 minutes; a restart clears
 the cache. A failed refresh returns an error rather than showing expired data,
 and subsequent refresh attempts wait one minute before retrying.
@@ -152,7 +159,8 @@ displays an error if DigiTickets cannot be reached.
 
 Run `php digitickets/santa-availability.test.php` for the availability and
 pagination tests, and `php digitickets/santa-availability-logging.test.php` for
-logging tests. For local Vite development, recreate the DigiTickets service
+logging tests. Run `php digitickets/blackbun-availability.test.php` for Black
+Bun scheduling and availability tests. For local Vite development, recreate the DigiTickets service
 to apply the port mapping, then start Vite:
 
 ```sh

@@ -26,15 +26,15 @@ function santaNextPage(array $headers, int $page): ?int
     return null;
 }
 
-function fetchSantaSessions(int $eventId, string $key): array
+function fetchSantaSessions(int $eventId, string $key, string $start = SANTA_START, string $end = SANTA_END): array
 {
     $sessions = [];
     $page = 1;
     do {
         $query = http_build_query([
             'eventCatID' => $eventId,
-            'dateStart' => SANTA_START,
-            'dateEnd' => SANTA_END,
+            'dateStart' => $start,
+            'dateEnd' => $end,
             'status' => 'Active',
             'limit' => 100,
             'page' => $page,
@@ -67,14 +67,23 @@ function fetchSantaSessions(int $eventId, string $key): array
     return $sessions;
 }
 
-function buildSantaAvailability(array $sessionsByEvent, string $updatedAt): array
+function buildSantaAvailability(
+    array $sessionsByEvent,
+    string $updatedAt,
+    string $start = SANTA_START,
+    string $end = SANTA_END,
+    ?array $dates = null,
+    ?array $eventTimes = null,
+    string $eventName = 'Santa'
+): array
 {
     $departures = [];
     $times = [];
     foreach ($sessionsByEvent as $eventId => $sessions) {
         foreach ($sessions as $session) {
             if (!is_array($session) || ($session['eventCatID'] ?? null) !== $eventId ||
-                !is_string($session['date'] ?? null) || !preg_match('/^2026-12-\d{2}$/', $session['date']) ||
+                !is_string($session['date'] ?? null) || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $session['date']) ||
+                $session['date'] < $start || $session['date'] > $end ||
                 !is_string($session['time'] ?? null) || !preg_match('/^\d{2}:\d{2}:\d{2}$/', $session['time'])) {
                 throw new RuntimeException("Invalid session data for event $eventId.");
             }
@@ -84,6 +93,8 @@ function buildSantaAvailability(array $sessionsByEvent, string $updatedAt): arra
             if ($session['status'] !== 'Active') continue;
             $date = $session['date'];
             $time = substr($session['time'], 0, 5);
+            if (($dates !== null && !in_array($date, $dates, true)) ||
+                ($eventTimes !== null && !in_array($time, $eventTimes[$eventId] ?? [], true))) continue;
             $times[$time] = true;
             $departure = &$departures[$date][$time];
             if (!isset($departure)) $departure = ['capacity' => 0, 'available' => 0, 'events' => [], 'valid' => true];
@@ -100,7 +111,7 @@ function buildSantaAvailability(array $sessionsByEvent, string $updatedAt): arra
             if ($errors) {
                 $capacityDescription = is_int($capacity) ? (string) $capacity : get_debug_type($capacity);
                 $availableDescription = is_int($available) ? (string) $available : get_debug_type($available);
-                error_log("Santa availability: event $eventId, $date $time: " . implode('; ', $errors) .
+                error_log("$eventName availability: event $eventId, $date $time: " . implode('; ', $errors) .
                     " (capacity=$capacityDescription, spacesAvailable=$availableDescription).");
                 $departure['valid'] = false;
             } else {
@@ -133,7 +144,7 @@ function buildSantaAvailability(array $sessionsByEvent, string $updatedAt): arra
     return ['updatedAt' => $updatedAt, 'times' => array_keys($times), 'dates' => $dates];
 }
 
-function cachedSantaAvailability(string $cachePath, callable $refresh): array
+function cachedSantaAvailability(string $cachePath, callable $refresh, string $eventName = 'Santa'): array
 {
     if (is_file($cachePath) && time() - filemtime($cachePath) < SANTA_CACHE_SECONDS) {
         return json_decode(file_get_contents($cachePath), true, 512, JSON_THROW_ON_ERROR);
@@ -149,7 +160,7 @@ function cachedSantaAvailability(string $cachePath, callable $refresh): array
         }
     } catch (Throwable $error) {
         if (file_put_contents($failurePath, '', LOCK_EX) === false) {
-            error_log('Santa availability: unable to write retry marker.');
+            error_log("$eventName availability: unable to write retry marker.");
         }
         throw $error;
     }

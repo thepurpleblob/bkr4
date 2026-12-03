@@ -32,6 +32,10 @@
     import { onMounted, ref } from 'vue';
     import ky from 'ky';
 
+    const props = defineProps({
+        event: { type: String, default: 'santa' },
+    });
+
     const loading = ref(true);
     const error = ref(false);
     const availability = ref(null);
@@ -56,7 +60,7 @@
 
     onMounted(async () => {
         try {
-            const result = await ky.get('/api/santa-availability', { retry: 0 }).json();
+            const result = await ky.get(`/api/${props.event}-availability`, { retry: 0 }).json();
             if (!result || !Array.isArray(result.dates) || !Array.isArray(result.times) ||
                 typeof result.updatedAt !== 'string' || Number.isNaN(Date.parse(result.updatedAt)) ||
                 result.dates.some(day => !day || typeof day.date !== 'string' || !day.levels || typeof day.levels !== 'object')) {
@@ -64,7 +68,7 @@
             }
             availability.value = result;
         } catch (cause) {
-            console.error('Unable to load Santa availability:', cause);
+            console.error(`Unable to load ${props.event} availability:`, cause);
             error.value = true;
         } finally {
             loading.value = false;
