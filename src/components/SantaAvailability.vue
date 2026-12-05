@@ -19,7 +19,7 @@
                         <tbody>
                             <tr v-for="day in table.schedule.dates" :key="day.date">
                                 <th scope="row">{{ formatDate(day.date) }}</th>
-                                <td v-for="time in table.schedule.times" :key="time" :class="[day.levels[time] || 'not-applicable', { 'opacity-50': isPastDateTime(day.date, time) }]">
+                                <td v-for="time in table.schedule.times" :key="time" :class="[day.levels[time] || 'not-applicable', { 'opacity-20 grayscale': isPastDateTime(day.date, time) }]">
                                     {{ labels[day.levels[time]] || 'N/A' }}
                                 </td>
                             </tr>
