@@ -17,7 +17,7 @@
                             </tr>
                         </thead>
                         <tbody>
-                            <tr v-for="day in table.schedule.dates" :key="day.date">
+                            <tr v-for="day in table.schedule.dates" :key="day.date" :class="{ 'opacity-50': isPastDate(day.date) }">
                                 <th scope="row">{{ formatDate(day.date) }}</th>
                                 <td v-for="time in table.schedule.times" :key="time" :class="day.levels[time] || 'not-applicable'">
                                     {{ labels[day.levels[time]] || 'N/A' }}
@@ -61,6 +61,13 @@
     function formatDate(date) {
         return new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' })
             .format(new Date(`${date}T00:00:00Z`));
+    }
+
+    function isPastDate(date) {
+        const now = new Date();
+        const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+        const checkDate = new Date(`${date}T00:00:00Z`);
+        return checkDate < today;
     }
 
     function formatUpdated(date) {
