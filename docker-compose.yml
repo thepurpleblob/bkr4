@@ -49,9 +49,7 @@ services:
             - ${DIRECTUS_UPLOADS}:/directus/uploads
             - ${DIRECTUS_EXTENSIONS}:/directus/extensions
         environment:
-            SECRET: "T&|A~1)9!V8.R+:o#C:&ZB[hT0&J;F"
-            ADMIN_EMAIL: "admin@example.com"
-            ADMIN_PASSWORD: "purple"
+            SECRET: "${DIRECTUS_SECRET:?Set DIRECTUS_SECRET to a unique signing secret}"
             DB_CLIENT: "sqlite3"
             DB_FILENAME: "/directus/database/database.sqlite"
             WEBSOCKETS_ENABLED: "true"

@@ -12,6 +12,7 @@ dist
 dist-ssr
 *.local
 .env.digitickets
+.env.directus
 
 # Editor directories and files
 .vscode/*

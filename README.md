@@ -5,6 +5,45 @@ This template should help get you started developing with Vue 3 in Vite. The tem
 Learn more about IDE Support for Vue in the [Vue Docs Scaling up Guide](https://vuejs.org/guide/scaling-up/tooling.html#ide-support).
 # bkr4
 
+## Directus signing secret
+
+Docker Compose requires `DIRECTUS_SECRET` from the host environment. Do not put
+it in the tracked `.env` or Compose file. Generate a unique secret once on each
+deployment host and keep it in the ignored `.env.directus` file:
+
+```sh
+(umask 077; set -C; printf 'DIRECTUS_SECRET=%s\n' "$(openssl rand -hex 32)" > .env.directus)
+```
+
+The command refuses to overwrite an existing file. Load it before running any
+Docker Compose commands in a new shell:
+
+```sh
+set -a
+. ./.env.directus
+set +a
+```
+
+Keep the file restricted to its owner and retain it across deployments. It is
+excluded from Git and Docker build contexts. Docker administrators can still
+access container environment variables.
+
+To rotate the previously fixed signing secret, create/load the new secret on
+the deployment host, then recreate Directus without changing its data volumes:
+
+```sh
+docker compose up -d --no-deps --force-recreate directus
+```
+
+Rotation invalidates existing signed sessions/tokens, requiring users to log
+in again. Removing bootstrap administrator settings does not remove or modify
+accounts in an existing database. For a fresh database, follow Directus's
+initial-administrator setup rather than reusing shared credentials. No shared
+bootstrap credentials are supplied by this repository. The Directus port
+binding is unchanged.
+
+## Social sharing previews
+
 Social sharing previews for `/page/:slug` are generated on request by the
 `social-previews` Node service. Nginx proxies these URLs (including trailing
 slashes and `.html` URLs) and `/birkhill` to the service, which inserts current
