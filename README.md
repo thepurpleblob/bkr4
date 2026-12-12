@@ -1,13 +1,56 @@
-# Vue 3 + Vite
-
-This template should help get you started developing with Vue 3 in Vite. The template uses Vue 3 `<script setup>` SFCs, check out the [script setup docs](https://v3.vuejs.org/api/sfc-script-setup.html#sfc-script-setup) to learn more.
-
-Learn more about IDE Support for Vue in the [Vue Docs Scaling up Guide](https://vuejs.org/guide/scaling-up/tooling.html#ide-support).
 # bkr4
 
-## Directus signing secret
+## Routine production deployment: start here
 
-Docker Compose requires `DIRECTUS_SECRET` from the host environment. Do not put
+For application code changes, commit and push locally. Then SSH into production,
+change into the existing repository directory, and run:
+
+```sh
+git pull --ff-only
+./compose.sh
+```
+
+That is the normal deployment procedure. Stop if either command fails; do not
+discard production's local configuration to make a pull succeed.
+
+`compose.sh` is a small wrapper around Docker Compose. With no arguments it
+rebuilds and starts the website (`bkrailway`) and the metadata service
+(`social-previews`). It automatically reads the normal configuration from
+`.env` and the signing secret from `.env.directus`. No `set -a`, sourcing or
+manual exports are needed.
+
+### What does not need redeploying?
+
+- CMS text, images and Open Graph fields: save them in Directus; no commands
+  are needed. Page metadata is read from the CMS on the next HTTP request.
+- Facebook/iMessage previews can still be cached by those platforms.
+- Ordinary website deployments do not require signing-secret rotation or a
+  separate Directus restart.
+
+### Keep the existing secret
+
+`.env.directus` is a private file on the production server. Keep it unchanged
+across deployments and back it up securely. It is intentionally absent from Git.
+**Do not repeat the secret-generation steps below during routine deployments.**
+If it is missing, restore it from a secure backup rather than generating a new
+secret as a troubleshooting step.
+
+### Useful checks
+
+```sh
+./compose.sh ps
+./compose.sh logs --tail=50 social-previews
+./compose.sh logs --tail=50 directus
+```
+
+If the CMS returns 502 immediately after an intentional Directus restart,
+allow it time to start, then check its status and logs if the error persists.
+Do not change the secret or remove volumes to resolve a startup error. Do not
+share secrets, credentials or unredacted sensitive logs.
+
+## Directus signing secret: initial setup or deliberate rotation only
+
+Docker Compose requires `DIRECTUS_SECRET`. Do not put
 it in the tracked `.env` or Compose file. Generate a unique secret once on each
 deployment host and keep it in the ignored `.env.directus` file:
 
@@ -15,24 +58,20 @@ deployment host and keep it in the ignored `.env.directus` file:
 (umask 077; set -C; printf 'DIRECTUS_SECRET=%s\n' "$(openssl rand -hex 32)" > .env.directus)
 ```
 
-The command refuses to overwrite an existing file. Load it before running any
-Docker Compose commands in a new shell:
-
-```sh
-set -a
-. ./.env.directus
-set +a
-```
+The command refuses to overwrite an existing file. Use `./compose.sh` instead
+of `docker compose`: it automatically loads both `.env` and `.env.directus`.
+There is no need to source the secret file or export variables in each shell.
+If the file is missing or the secret is empty, the command fails explicitly.
 
 Keep the file restricted to its owner and retain it across deployments. It is
 excluded from Git and Docker build contexts. Docker administrators can still
 access container environment variables.
 
-To rotate the previously fixed signing secret, create/load the new secret on
+To rotate the previously fixed signing secret, create the new secret file on
 the deployment host, then recreate Directus without changing its data volumes:
 
 ```sh
-docker compose up -d --no-deps --force-recreate directus
+./compose.sh up -d --no-deps --force-recreate directus
 ```
 
 Rotation invalidates existing signed sessions/tokens, requiring users to log
@@ -62,8 +101,13 @@ preview service. Set it in the project's `.env` before deploying.
 Deploy this change and subsequent application changes with:
 
 ```sh
-docker compose up -d --build bkrailway social-previews
+git pull --ff-only
+./compose.sh
 ```
+
+With no arguments, `./compose.sh` rebuilds and starts the website and preview
+service. Explicit arguments are passed through to Docker Compose, for example
+`./compose.sh ps` or `./compose.sh logs --tail=50 social-previews`.
 
 No deployment is needed for later CMS-only changes. Social platforms can still
 cache older previews: check the deployed page's HTML source for its `og:image`
@@ -140,9 +184,9 @@ administrators on the host.
 ### Start and authenticate
 
 ```sh
-docker compose up -d digitickets
-docker compose exec digitickets php -r "echo file_get_contents('http://127.0.0.1:8080/health'), PHP_EOL;"
-docker compose exec digitickets php authenticate.php
+./compose.sh up -d digitickets
+./compose.sh exec digitickets php -r "echo file_get_contents('http://127.0.0.1:8080/health'), PHP_EOL;"
+./compose.sh exec digitickets php authenticate.php
 ```
 
 The health check should return `{"status":"ok"}`. It checks only the PHP
@@ -161,11 +205,11 @@ key affects it before running the command.
 If credentials change, recreate the container to load them:
 
 ```sh
-docker compose up -d --force-recreate digitickets
+./compose.sh up -d --force-recreate digitickets
 ```
 
 Recreating or stopping the container preserves the key volume. Do not remove
-that volume or run `docker compose down -v` unless you intend to discard its
+that volume or run `./compose.sh down -v` unless you intend to discard its
 contents. Key expiration and renewal have not yet been implemented.
 
 ### Testing and troubleshooting
@@ -201,7 +245,7 @@ divided by the sum of `capacity`, multiplied by 100. A departure with missing
 or invalid data in a returned session is shown as Unavailable; a missing
 departure is shown as N/A. Invalid sessions and duplicate event sessions are
 logged with the event category, departure and reason during a refresh. Inspect
-them with `docker compose logs digitickets`; cached results do not log again.
+them with `./compose.sh logs digitickets`; cached results do not log again.
 
 The thresholds are configured in `digitickets/santa-availability.php`:
 above 20% is Good, above 6% through 20% is Limited, and above zero through 6%
@@ -228,7 +272,7 @@ and Dining experience tables. For local Vite development, recreate the DigiTicke
 service to apply the port mapping, then start Vite:
 
 ```sh
-docker compose up -d --force-recreate digitickets
+./compose.sh up -d --force-recreate digitickets
 npm run dev
 ```
 
@@ -237,5 +281,5 @@ request to port 18080. To deploy the demo with the web container, rebuild the
 site and recreate the services:
 
 ```sh
-docker compose up -d --build bkrailway digitickets
+./compose.sh up -d --build bkrailway digitickets
 ```
