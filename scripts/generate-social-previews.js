@@ -1,7 +1,6 @@
 import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { loadEnv } from 'vite';
 import { pageCarouselSort } from '../src/page-carousel-query.js';
 
 const siteUrl = 'https://www.bkrailway.co.uk';
@@ -23,7 +22,7 @@ function escapeHtml(value) {
     })[character]);
 }
 
-function renderPreview(template, { title, description, url, image }) {
+export function renderPreview(template, { title, description, url, image }) {
     const tags = [
         ['property', 'og:type', 'website'],
         ['property', 'og:site_name', siteTitle],
@@ -43,10 +42,10 @@ function renderPreview(template, { title, description, url, image }) {
     return template.replace(marker, tags);
 }
 
-async function getItems(endpoint, collection, fields, fetchImpl, extraParams = {}) {
+async function getItems(endpoint, collection, fields, fetchImpl, extraParams = {}, filter = {}) {
     const url = new URL(`/items/${collection}`, endpoint);
     url.searchParams.set('fields', fields);
-    url.searchParams.set('filter', JSON.stringify({ status: { _eq: 'published' } }));
+    url.searchParams.set('filter', JSON.stringify({ status: { _eq: 'published' }, ...filter }));
     url.searchParams.set('limit', '-1');
     for (const [key, value] of Object.entries(extraParams)) url.searchParams.set(key, value);
     const response = await fetchImpl(url, { signal: AbortSignal.timeout(15000) });
@@ -56,12 +55,56 @@ async function getItems(endpoint, collection, fields, fetchImpl, extraParams = {
     return result.data;
 }
 
-export async function generateSocialPreviews({ distDir, cmsEndpoint, defaultImagePath, fetchImpl = fetch }) {
+function pagePreview(page, cmsEndpoint, linkedImage) {
+    if (typeof page.slug !== 'string' || !/^[A-Za-z0-9_-]+$/.test(page.slug) ||
+        typeof page.Title !== 'string' || !page.Title.trim() || !Array.isArray(page.carousel_items)) {
+        throw new Error('Invalid published CMS page: expected a valid slug, title and carousel items');
+    }
+    for (const field of ['og_title', 'og_description', 'og_image']) {
+        if (page[field] != null && typeof page[field] !== 'string') {
+            throw new Error(`Invalid ${field} for published page: ${page.slug}`);
+        }
+    }
+    const imageId = page.og_image?.trim() ||
+        page.carousel_items.find(item => typeof item.image === 'string' && item.image)?.image ||
+        linkedImage;
+    return {
+        title: page.og_title?.trim() || `${page.Title} | ${siteTitle}`,
+        description: page.og_description?.trim() || `Find out more about ${page.Title} at the ${siteTitle}.`,
+        image: imageId ? new URL(`/assets/${encodeURIComponent(imageId)}`, cmsEndpoint).href : `${siteUrl}/social-preview.jpg`,
+        url: `${siteUrl}/page/${page.slug}`,
+    };
+}
+
+export async function getPagePreview(cmsEndpoint, slug, fetchImpl = fetch) {
+    if (!/^[A-Za-z0-9_-]+$/.test(slug)) throw new Error('Invalid page slug');
+    const pages = await getItems(cmsEndpoint, 'Page', '*,carousel_items.image', fetchImpl, pageCarouselSort, {
+        slug: { _eq: slug },
+    });
+    if (!pages.length) return null;
+    if (pages.length !== 1 || pages[0].slug !== slug) throw new Error(`Invalid CMS page response for: ${slug}`);
+    const preview = pagePreview(pages[0], cmsEndpoint);
+    if (preview.image !== `${siteUrl}/social-preview.jpg`) return preview;
+
+    const linkedPageFilter = { Page: { _in: [`page/${slug}`, `page/${slug}/`, `/page/${slug}`, `/page/${slug}/`] } };
+    const [events, specials] = await Promise.all([
+        getItems(cmsEndpoint, 'Events', 'Page,Image', fetchImpl, {}, linkedPageFilter),
+        getItems(cmsEndpoint, 'Specials', 'Page,Image', fetchImpl, {}, linkedPageFilter),
+    ]);
+    const linkedImage = [...events, ...specials].find(item =>
+        typeof item.Page === 'string' && item.Page.replace(/^\/|\/$/g, '') === `page/${slug}` &&
+        typeof item.Image === 'string' && item.Image
+    )?.Image;
+    return pagePreview(pages[0], cmsEndpoint, linkedImage);
+}
+
+export async function generateSocialPreviews({ distDir, cmsEndpoint, defaultImagePath, fetchImpl = fetch, staticOnly = false }) {
     const template = await readFile(path.join(distDir, 'index.html'), 'utf8');
     if (!template.includes(marker)) throw new Error('Social preview marker is missing from index.html');
-    if (!cmsEndpoint) throw new Error('VITE_CMS_ENDPOINT is required to generate social previews');
+    if (!staticOnly && !cmsEndpoint) throw new Error('VITE_CMS_ENDPOINT is required to generate social previews');
+    await writeFile(path.join(distDir, 'preview-template.html'), template);
 
-    const [pages, events, specials] = await Promise.all([
+    const [pages, events, specials] = staticOnly ? [[], [], []] : await Promise.all([
         getItems(cmsEndpoint, 'Page', '*,carousel_items.image', fetchImpl, pageCarouselSort),
         getItems(cmsEndpoint, 'Events', 'Page,Image', fetchImpl),
         getItems(cmsEndpoint, 'Specials', 'Page,Image', fetchImpl),
@@ -84,27 +127,10 @@ export async function generateSocialPreviews({ distDir, cmsEndpoint, defaultImag
     ]);
 
     for (const page of pages) {
-        if (typeof page.slug !== 'string' || !/^[A-Za-z0-9_-]+$/.test(page.slug) ||
-            typeof page.Title !== 'string' || !page.Title.trim() || !Array.isArray(page.carousel_items)) {
-            throw new Error('Invalid published CMS page: expected a valid slug, title and carousel items');
-        }
+        const preview = pagePreview(page, cmsEndpoint, linkedImages.get(page.slug));
         const route = `page/${page.slug}`;
         if (previews.has(route)) throw new Error(`Duplicate published page slug: ${page.slug}`);
-        for (const field of ['og_title', 'og_description', 'og_image']) {
-            if (page[field] != null && typeof page[field] !== 'string') {
-                throw new Error(`Invalid ${field} for published page: ${page.slug}`);
-            }
-        }
-        const title = page.og_title?.trim() || `${page.Title} | ${siteTitle}`;
-        const description = page.og_description?.trim() || `Find out more about ${page.Title} at the ${siteTitle}.`;
-        const imageId = page.og_image?.trim() ||
-            page.carousel_items.find(item => typeof item.image === 'string' && item.image)?.image ||
-            linkedImages.get(page.slug);
-        previews.set(route, {
-            title,
-            description,
-            image: imageId ? new URL(`/assets/${encodeURIComponent(imageId)}`, cmsEndpoint).href : defaultImage,
-        });
+        previews.set(route, preview);
     }
     if (previews.has('page/birkhill')) previews.set('birkhill', previews.get('page/birkhill'));
 
@@ -122,10 +148,9 @@ export async function generateSocialPreviews({ distDir, cmsEndpoint, defaultImag
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
     const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-    const env = loadEnv(process.env.NODE_ENV || 'production', root, 'VITE_');
     await generateSocialPreviews({
         distDir: path.join(root, 'dist'),
-        cmsEndpoint: env.VITE_CMS_ENDPOINT,
         defaultImagePath: path.join(root, 'src/assets/PlanBanner.jpg'),
+        staticOnly: true,
     });
 }

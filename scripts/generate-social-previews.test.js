@@ -3,7 +3,9 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { generateSocialPreviews } from './generate-social-previews.js';
+import { request as httpRequest } from 'node:http';
+import { generateSocialPreviews, getPagePreview } from './generate-social-previews.js';
+import { createPreviewServer } from './serve-social-previews.js';
 
 async function fixture(t) {
     const root = await mkdtemp(path.join(os.tmpdir(), 'bkr-previews-'));
@@ -116,4 +118,136 @@ test('rejects unsafe page slugs rather than writing outside the preview director
         }),
     });
     await assert.rejects(generateSocialPreviews({ ...options, fetchImpl }), /Invalid published CMS page/);
+});
+
+test('static builds preserve the runtime template without contacting the CMS', async t => {
+    const options = await fixture(t);
+    await generateSocialPreviews({
+        ...options,
+        cmsEndpoint: undefined,
+        staticOnly: true,
+        fetchImpl: () => assert.fail('Static builds must not contact the CMS'),
+    });
+    const template = await readFile(path.join(options.distDir, 'preview-template.html'), 'utf8');
+    assert.match(template, /<!-- social-preview -->/);
+    assert.match(template, /<script src="\/app\.js"><\/script>/);
+    assert.match(await readFile(path.join(options.distDir, 'index.html'), 'utf8'), /og:image/);
+});
+
+test('on-request previews filter published pages and use sorted carousel then linked images', async () => {
+    const page = { slug: 'gala', Title: 'Gala', carousel_items: [{ image: 'first' }, { image: 'second' }] };
+    const requests = [];
+    const fetchImpl = async url => {
+        requests.push(url.pathname);
+        if (url.pathname.endsWith('/Page')) {
+            assert.deepEqual(JSON.parse(url.searchParams.get('filter')), {
+                status: { _eq: 'published' }, slug: { _eq: 'gala' },
+            });
+            assert.equal(url.searchParams.get('deep[carousel_items][_sort]'), 'sort,id');
+        } else {
+            assert.deepEqual(JSON.parse(url.searchParams.get('filter')), {
+                status: { _eq: 'published' },
+                Page: { _in: ['page/gala', 'page/gala/', '/page/gala', '/page/gala/'] },
+            });
+        }
+        return {
+            ok: true,
+            json: async () => ({
+                data: url.pathname.endsWith('/Page') ? [page]
+                    : url.pathname.endsWith('/Events') ? [{ Page: '/page/gala/', Image: 'event' }]
+                        : [{ Page: 'page/gala', Image: 'special' }],
+            }),
+        };
+    };
+    assert.equal((await getPagePreview('https://cms.example.com', 'gala', fetchImpl)).image, 'https://cms.example.com/assets/first');
+    assert.deepEqual(requests, ['/items/Page']);
+    page.carousel_items = [];
+    assert.equal((await getPagePreview('https://cms.example.com', 'gala', fetchImpl)).image, 'https://cms.example.com/assets/event');
+});
+
+async function runningServer(t, fetchImpl) {
+    const options = await fixture(t);
+    await generateSocialPreviews({ ...options, staticOnly: true });
+    const server = await createPreviewServer({ ...options, fetchImpl });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    t.after(() => new Promise(resolve => {
+        server.close(resolve);
+        server.closeAllConnections();
+    }));
+    return `http://127.0.0.1:${server.address().port}`;
+}
+
+test('HTTP previews reflect CMS changes immediately and retain the app', async t => {
+    const page = {
+        slug: 'gala', Title: 'Gala', carousel_items: [],
+        og_title: 'A & B', og_description: 'Special "description"', og_image: 'before',
+    };
+    const base = await runningServer(t, async () => ({ ok: true, json: async () => ({ data: [page] }) }));
+    const first = await fetch(`${base}/page/gala`);
+    assert.equal(first.status, 200);
+    assert.equal(first.headers.get('cache-control'), 'no-store');
+    const html = await first.text();
+    assert.match(html, /og:title" content="A &amp; B"/);
+    assert.match(html, /og:description" content="Special &quot;description&quot;"/);
+    assert.match(html, /og:image" content="https:\/\/cms\.example\.com\/assets\/before"/);
+    assert.match(html, /<script src="\/app\.js"><\/script>/);
+
+    page.og_image = 'after';
+    for (const route of ['/page/gala', '/page/gala/', '/page/gala.html']) {
+        const updated = await fetch(`${base}${route}`);
+        assert.equal(updated.status, 200);
+        const body = await updated.text();
+        assert.match(body, /og:image" content="https:\/\/cms\.example\.com\/assets\/after"/);
+        assert.match(body, /twitter:image" content="https:\/\/cms\.example\.com\/assets\/after"/);
+        assert.match(body, /og:url" content="https:\/\/www\.bkrailway\.co\.uk\/page\/gala"/);
+    }
+    const head = await fetch(`${base}/page/gala`, { method: 'HEAD' });
+    assert.equal(head.status, 200);
+    assert.equal(await head.text(), '');
+    assert.equal((await fetch(`${base}/page/gala`, { method: 'POST' })).status, 405);
+});
+
+test('HTTP previews return explicit errors for missing pages and CMS failures', async t => {
+    let failure = false;
+    const log = t.mock.method(console, 'error', () => {});
+    const base = await runningServer(t, async () => failure
+        ? { ok: false, status: 503 }
+        : { ok: true, json: async () => ({ data: [] }) });
+    const missing = await fetch(`${base}/page/unpublished`);
+    assert.equal(missing.status, 404);
+    const missingHtml = await missing.text();
+    assert.match(missingHtml, /<script src="\/app\.js"><\/script>/);
+    assert.doesNotMatch(missingHtml, /og:image/);
+    assert.equal((await fetch(`${base}/unknown`)).status, 404);
+    const invalidStatus = await new Promise((resolve, reject) => {
+        const request = httpRequest(base, { path: '//[' }, response => {
+            response.resume();
+            response.on('end', () => resolve(response.statusCode));
+        });
+        request.on('error', reject);
+        request.end();
+    });
+    assert.equal(invalidStatus, 400);
+    failure = true;
+    const response = await fetch(`${base}/page/gala`);
+    assert.equal(response.status, 502);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    assert.equal(await response.text(), 'Page is temporarily unavailable.');
+    assert.equal(log.mock.callCount(), 2);
+    assert.match(log.mock.calls[1].arguments[1].message, /CMS Page request failed: 503/);
+});
+
+test('birkhill alias uses the canonical CMS page and default image when no image is available', async t => {
+    const base = await runningServer(t, async url => ({
+        ok: true,
+        json: async () => ({
+            data: url.pathname.endsWith('/Page')
+                ? [{ slug: 'birkhill', Title: 'Birkhill', carousel_items: [] }] : [],
+        }),
+    }));
+    const response = await fetch(`${base}/birkhill`);
+    const body = await response.text();
+    assert.equal(response.status, 200);
+    assert.match(body, /og:url" content="https:\/\/www\.bkrailway\.co\.uk\/page\/birkhill"/);
+    assert.match(body, /og:image" content="https:\/\/www\.bkrailway\.co\.uk\/social-preview\.jpg"/);
 });

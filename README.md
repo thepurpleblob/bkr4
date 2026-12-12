@@ -5,12 +5,36 @@ This template should help get you started developing with Vue 3 in Vite. The tem
 Learn more about IDE Support for Vue in the [Vue Docs Scaling up Guide](https://vuejs.org/guide/scaling-up/tooling.html#ide-support).
 # bkr4
 
-Social sharing previews are generated during `npm run build` from published CMS
-pages, events and specials. The build requires `VITE_CMS_ENDPOINT` and access to
-the CMS. Rebuild and deploy after changing CMS content to update previews;
-social platforms may also cache older previews. Pages without a carousel or
-matching event image use the default railway image. The Nginx configuration
-serves the generated metadata for page URLs.
+Social sharing previews for `/page/:slug` are generated on request by the
+`social-previews` Node service. Nginx proxies these URLs (including trailing
+slashes and `.html` URLs) and `/birkhill` to the service, which inserts current
+published CMS metadata into the built Vue HTML. The app and its assets continue
+to work normally. Each request reads Directus without a service-side cache,
+and responses use `Cache-Control: no-store`, so CMS changes need no rebuild.
+Directus must allow public reads of published pages, carousel images, events
+and specials. Missing/unpublished pages return 404; CMS failures are logged and
+return 502 rather than an incorrect default preview.
+
+`npm run build` generates the homepage/static-route previews, default image and
+runtime HTML template without contacting the CMS. `VITE_CMS_ENDPOINT` still
+configures the Vue app; Docker Compose also passes it as `CMS_ENDPOINT` to the
+preview service. Set it in the project's `.env` before deploying.
+
+Deploy this change and subsequent application changes with:
+
+```sh
+docker compose up -d --build bkrailway social-previews
+```
+
+No deployment is needed for later CMS-only changes. Social platforms can still
+cache older previews: check the deployed page's HTML source for its `og:image`
+and `og:url` before refreshing cached previews using Facebook's Sharing Debugger.
+Pages without an Open Graph, carousel or matching event/special image use the
+default railway image.
+
+Run `node --test scripts/generate-social-previews.test.js` to test generation
+and HTTP behavior, including immediate CMS updates and failure responses.
+The runtime service is part of the Docker deployment, not Vite's dev server.
 
 For optional page-specific previews, add these nullable fields to the Directus
 `Page` collection and allow the public role to read them:
@@ -22,8 +46,8 @@ For optional page-specific previews, add these nullable fields to the Directus
 
 These fields also control the Twitter card. Blank or missing fields fall back
 independently to the existing title, description and carousel/event/default
-image choices. The fields are optional and need not exist in Directus. Rebuild
-and deploy after adding them or changing their values.
+image choices. The fields are optional and need not exist in Directus. Changes
+to their values are reflected on the next page request.
 
 ## Page videos
 
@@ -42,7 +66,7 @@ homepage fields and video file must also be publicly readable in Directus.
 
 Page carousel images are ordered by ascending `sort`, then by ascending ID.
 Social previews use the first image in that order unless an Open Graph image
-is specified; rebuild and deploy to update those previews.
+is specified.
 
 ## DigiTickets: initial authentication
 
